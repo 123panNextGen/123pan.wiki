@@ -3,7 +3,7 @@
 
 >[!TIP]  
 >最后更新: 2026-07-30  
->版本: [db13ecc41a7e67398ec892ab9ee842846894fce7]
+>版本: https://github.com/123panNextGen/123pan/commit/db13ecc41a7e67398ec892ab9ee842846894fce7
 
 ---
 
