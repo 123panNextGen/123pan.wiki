@@ -2,8 +2,8 @@
 >**此文档由AI编写！**
 
 >[!TIP]  
->最后更新: 2026-07-14  
->版本: 3.1.4
+>最后更新: 2026-07-30  
+>版本: [db13ecc41a7e67398ec892ab9ee842846894fce7]
 
 ---
 
@@ -22,12 +22,16 @@
    - [文件服务 — `FileService`](#文件服务--fileservice)
    - [下载服务 — `DownloadService`](#下载服务--downloadservice)
    - [上传服务 — `UploadService`](#上传服务--uploadservice)
+   - [分享服务 — `ShareService`](#分享服务--shareservice)
    - [凭据加密 — `credential.py`](#凭据加密--credentialpy)
    - [速度限制器 — `speed_limiter.py`](#速度限制器--speed_limiterpy)
    - [配置管理 — `ConfigManager`](#配置管理--configmanager)
    - [日志系统 — `log.py`](#日志系统---logpy)
+   - [文件列表缓存 — `file_list_db.py`](#文件列表缓存---file_list_dbpy)
+   - [国际化 — `i18n.py`](#国际化---i18npy)
+   - [工具函数 — `utils.py`](#工具函数---utilspy)
    - [设备伪装数据 — `devices.py`](#设备伪装数据---devicespy)
-   - [后台任务 — `file_tasks.py` / `signals.py`](#后台任务--file_taskspy--signalspy)
+   - [后台任务 — `file_tasks.py` / `transfer_tasks.py` / `signals.py`](#后台任务--file_taskspy--transfer_taskspy--signalspy)
    - [视图层](#视图层)
      - [主窗口 — `MainWindow`](#主窗口--mainwindow)
      - [登录窗口 — `LoginDialog`](#登录窗口--logindialog)
@@ -35,6 +39,9 @@
      - [传输管理界面 — `TransferInterface`](#传输管理界面--transferinterface)
      - [云盘界面 — `CloudInterface`](#云盘界面--cloudinterface)
      - [设置界面 — `SettingInterface`](#设置界面--settinginterface)
+     - [分享管理界面 — `ShareInterface`](#分享管理界面--shareinterface)
+     - [回收站界面 — `TrashInterface`](#回收站界面--trashinterface)
+     - [文件预览系统 — `preview/`](#文件预览系统--preview)
 6. [核心业务流程](#核心业务流程)
    - [启动与自动登录流程](#启动与自动登录流程)
    - [文件下载流程](#文件下载流程)
@@ -72,23 +79,30 @@
 
 | 功能 | 说明 |
 |------|------|
-| 文件浏览 | 文件夹树、文件列表、面包屑导航、排序 |
-| 文件管理 | 新建文件夹、重命名、删除、恢复 |
-| 上传/下载 | 多线程分片下载、流式上传、进度追踪 |
+| 文件浏览 | 文件夹树、文件列表、面包屑导航、排序、搜索过滤、拖拽上传 |
+| 文件管理 | 新建文件夹、重命名、删除、恢复、批量删除 |
+| 上传/下载 | 多线程分片下载、流式上传、暂停/恢复/取消、并发控制 |
 | 传输管理 | 上传/下载任务队列、速度限制、进度条 |
+| 分享管理 | 免费/付费分享列表、复制链接/密码、删除分享 |
+| 回收站 | 查看、恢复、永久删除 |
+| 文件预览 | 图片/视频/音频/文本/PDF 在线预览 |
 | 多账号 | 多账户保存与切换 |
 | 安全存储 | AES-256-GCM 加密存储密码 |
 | 速度限制 | 令牌桶算法实现下载/上传限速 |
 | 代理支持 | HTTP / SOCKS5 代理 |
 | 主题切换 | 亮色/暗色主题自动跟随系统 |
+| 国际化 | 中文/英文界面切换 |
 
 ## 主要特点
 
 - **绕过流量限制**：下载 URL 通过 web-pro2 代理重写，绕过流量检测
 - **多线程下载**：支持 4-16 线程分片下载，自动检测服务器 Range 支持
 - **连接韧性**：单线程/多线程下载均支持自动重试，处理 JSON 重定向、CDN 连接中断
+- **传输控制**：上传/下载任务支持暂停、恢复、取消操作，支持并发数控制
+- **本地缓存**：文件列表本地 SQLite 缓存，30 分钟 TTL，大幅减少 API 请求
 - **设备指纹伪装**：内置大量真实 Android 设备型号和系统版本，随机选取
 - **零配置**：首次运行自动创建配置目录 `~/.config/123pan/`
+- **国际化**：支持中文/英文界面切换
 
 ---
 
@@ -102,11 +116,13 @@
 | HTTP 客户端 | Requests ≥2.32 | HTTP 通信 |
 | 加密 | Cryptography ≥49.0 | AES-256-GCM 凭据加密 |
 | 压缩 | Zstandard ≥0.25 | zstd 解压支持 |
+| SQL 缓存 | JSON | 文件列表本地缓存 |
 | 构建工具 | Nuitka ≥4.1 | 打包为独立可执行文件 |
 | 包管理 | uv | 依赖管理与虚拟环境 |
 | 测试 | Pytest ≥8.0 | 单元测试和集成测试 |
 | Mock | responses ≥0.25 | HTTP Mock |
 | 代码检查 | Pylint ≥4.0, Mypy ≥1.19 | 静态分析 |
+| 格式化 | Black | 代码格式化 |
 
 ---
 
@@ -144,16 +160,37 @@
 │       │   ├── const.py        # 常量定义
 │       │   ├── log.py          # 日志系统
 │       │   ├── resource.py     # Qt 资源编译文件
-│       │   └── style_sheet.py  # QSS 样式表管理
+│       │   ├── style_sheet.py  # QSS 样式表管理
+│       │   ├── i18n.py         # 国际化翻译管理器
+│       │   ├── utils.py        # 工具函数
+│       │   └── file_list_db.py # 文件列表本地 SQLite 缓存
 │       ├── data/               # 静态数据
 │       │   └── devices.py      # 设备伪装数据
+│       ├── preview/            # 文件预览系统
+│       │   ├── preview_manager.py  # 预览器映射工厂
+│       │   ├── preview_dialog.py   # 预览对话框（下载→预览）
+│       │   ├── image_preview.py    # 图片预览
+│       │   ├── video_preview.py    # 视频预览
+│       │   ├── audio_preview.py    # 音频预览
+│       │   ├── text_preview.py     # 文本预览
+│       │   └── pdf_preview.py      # PDF 预览
+│       ├── resource/           # Qt 静态资源
+│       │   ├── resource.qrc    # 资源描述文件
+│       │   ├── i18n/
+│       │   │   ├── zh_CN.json  # 中文翻译
+│       │   │   └── en_US.json  # 英文翻译
+│       │   └── qss/
+│       │       ├── dark/       # 暗色主题 QSS
+│       │       └── light/      # 亮色主题 QSS
 │       ├── service/            # 业务逻辑层
 │       │   ├── auth_service.py      # 认证服务
 │       │   ├── file_service.py      # 文件操作服务
 │       │   ├── download_service.py  # 下载服务
-│       │   └── upload_service.py    # 上传服务
+│       │   ├── upload_service.py    # 上传服务
+│       │   └── share_service.py     # 分享管理服务
 │       ├── tasks/              # 后台任务
-│       │   ├── file_tasks.py   # QRunnable 任务定义
+│       │   ├── file_tasks.py   # QRunnable 文件操作任务
+│       │   ├── transfer_tasks.py # QThread 传输任务（上传/下载线程）
 │       │   └── signals.py      # Qt 信号定义
 │       └── view/               # 视图层
 │           ├── main_window.py       # 主窗口
@@ -162,6 +199,8 @@
 │           ├── transfer_interface.py # 传输管理界面
 │           ├── cloud_interface.py   # 云盘/账户信息界面
 │           ├── setting_interface.py # 设置界面
+│           ├── share_interface.py   # 分享管理界面
+│           ├── trash_interface.py   # 回收站界面
 │           └── dialogs.py           # 通用输入对话框
 └── tests/                      # 测试
     ├── conftest.py             # Pytest fixtures
@@ -180,12 +219,13 @@
 | 目录 | 职责 | 关键约束 |
 |------|------|----------|
 | `api/` | HTTP 请求封装与数据模型定义。**无业务逻辑** | 不依赖 Qt 模块 |
-| `common/` | 跨模块共享的基础设施：门面、配置、加密、日志、限速器等 | `Pan123` 仅做转发，不含业务逻辑 |
-| `service/` | 业务逻辑编排层，处理文件操作、认证、下载/上传流程 | **不 import Qt 模块** |
-| `tasks/` | `QRunnable` 后台任务类 + Qt 信号定义 | 所有耗时操作通过此层异步执行 |
+| `common/` | 跨模块共享的基础设施：门面、配置、加密、日志、限速器、国际化、缓存等 | `Pan123` 仅做转发，不含业务逻辑 |
+| `service/` | 业务逻辑编排层，处理文件操作、认证、下载/上传/分享流程 | **不 import Qt 模块** |
+| `tasks/` | `QRunnable` 后台任务类 + `QThread` 传输线程 + Qt 信号定义 | 所有耗时操作通过此层异步执行 |
 | `view/` | PyQt6 界面组件 | **禁止直接访问 `NetSession`**，必须通过 `Pan123` 或 Service |
+| `preview/` | 文件预览系统（图片/视频/音频/文本/PDF） | 独立于主界面，通过 PreviewDialog 调用 |
 | `data/` | 静态参考数据（设备伪装列表） | 只读数据 |
-| `tests/` | 单元测试（纯逻辑）+ 集成测试（mock HTTP） | |
+| `resource/` | Qt 静态资源（QSS 样式表、i18n 翻译文件） | |
 
 ---
 
@@ -202,15 +242,19 @@ graph TD
         TI[TransferInterface 传输管理]
         SI[SettingInterface 设置]
         CI[CloudInterface 云盘信息]
+        SHI[ShareInterface 分享管理]
+        TRI[TrashInterface 回收站]
+        PD[PreviewDialog 文件预览]
     end
 
-    subgraph "Tasks Layer (QRunnable)"
+    subgraph "Tasks Layer (QRunnable + QThread)"
         LT[LoadListTask]
         CFT[CreateFolderTask]
         DFT[DeleteFileTask]
         RFT[RenameFileTask]
-        ST[StorageTask]
-        UT[UploadThread / DownloadThread]
+        BDT[BatchDeleteTask]
+        UT[UploadThread]
+        DT[DownloadThread]
     end
 
     subgraph "Facade Layer"
@@ -222,6 +266,7 @@ graph TD
         FS[FileService 文件操作]
         DS[DownloadService 下载]
         US[UploadService 上传]
+        SS[ShareService 分享]
     end
 
     subgraph "Infrastructure"
@@ -230,6 +275,8 @@ graph TD
         CR[Credential AES-256-GCM]
         SL[SpeedLimiter 令牌桶]
         LG[Log 日志系统]
+        DB[FileListDB SQLite 缓存]
+        I18N[TranslationManager 国际化]
     end
 
     subgraph "External"
@@ -241,28 +288,36 @@ graph TD
     MW --> TI
     MW --> SI
     MW --> CI
+    MW --> SHI
+    MW --> TRI
     MW --> LI
 
     FI --> LT
     FI --> CFT
     FI --> DFT
     FI --> RFT
-    FI --> ST
+    FI --> BDT
+    FI --> PD
     TI --> UT
-    TI --> DT[DownloadThread]
+    TI --> DT
 
     FI --> P123
     TI --> P123
+    SHI --> P123
+    TRI --> P123
 
     P123 --> AS
     P123 --> FS
     P123 --> DS
     P123 --> US
+    P123 --> SS
 
     AS --> NS
     FS --> NS
+    FS --> DB
     DS --> NS
     US --> NS
+    SS --> NS
 
     NS --> API
     NS --> CDN
@@ -270,6 +325,7 @@ graph TD
     P123 --> CM
     AS --> CM
     CM --> CR
+    CM --> DB
 
     DS --> SL
     US --> SL
@@ -363,10 +419,15 @@ main() → 设置日志等级 → 创建 QApplication → 安装翻译器
 | `trash_file(file_info, operation)` | POST `/a/api/file/trash` 删除/恢复文件 |
 | `rename_file(file_id, new_name)` | POST `/a/api/file/rename` 重命名 |
 | `get_file_link(file_info)` | POST `/a/api/file/download_info` 获取下载链接 |
+| `get_user_info()` | GET `/a/api/user/info` 获取云盘用户信息 |
+| `get_device_list()` | 获取已登录设备列表 |
+| `permanent_delete_files(file_id_list)` | POST `/a/api/file/delete` 从回收站永久删除 |
 | `download_file_multithread(url, ...)` | 多线程分片下载并合并 |
 | `set_proxy(proxy_url)` | 设置 HTTP/SOCKS5 代理 |
+| `set_proxy_auth(proxy_type, host, port, username, password)` | 参数化设置代理 |
 | `set_multi_thread(enabled, num)` | 配置多线程下载参数 |
 | `set_speed_limiter(limiter, is_upload)` | 注入速度限制器 |
+| `set_progress_callback(callback)` | 设置下载进度回调 |
 
 ### 下载 URL 重写逻辑（核心）
 
@@ -412,6 +473,10 @@ _resolve_download_url()
 | `FileItemModel` | file_id, file_name, _type, size, create_at, update_at, etag, s3key_flag, content_type, parent_file_id, pin_yin, starred_status | 文件/文件夹元信息 |
 | `FileListData` | next, len, total, is_first, info_list | 文件列表分页数据 |
 | `FileListResponse` | code, message, data | 文件列表 API 响应 |
+| `CloudUserInfoModel` | uid, nickname, space_used, space_total, space_temp, vip_level, vip_name, vip_expire_at, file_count, direct_traffic, share_traffic | 云盘用户信息 + 格式化方法 |
+| `ShareItemModel` | share_id, share_key, file_name, download_count, view_count, save_count, created_at, expired_at, status, traffic_used, traffic_limit 等 22 字段 | 分享条目 |
+| `ShareListData` | next, len, total, info_list | 分享列表分页数据 |
+| `ShareListResponse` | code, message, data | 分享列表 API 响应 |
 
 ### 设计特点
 - `FileItemModel.from_dict()` 同时兼容**帕斯卡命名**（`FileId`）和**驼峰命名**（`fileId`），因为不同 API 端点返回的字段名不一致
@@ -436,16 +501,27 @@ _resolve_download_url()
 
 ### 主要接口
 ```python
-pan = Pan123(readfile=True)       # 从配置读取账号信息
-pan.login()                        # 登录
-pan.get_dir()                      # 获取当前目录文件列表
-pan.get_dir_by_id(file_id)         # 按 ID 获取文件列表
-pan.link_by_fileDetail(detail)     # 获取下载链接
-pan.delete_file(index)             # 删除文件
-pan.rename_file(file_id, name)     # 重命名
-pan.mkdir(name)                    # 创建文件夹
-pan.up_load(path)                  # 上传文件
-pan.download_file(url, path, size) # 下载文件
+pan = Pan123(readfile=True)         # 从配置读取账号信息
+pan.login()                          # 登录
+pan.get_dir()                        # 获取当前目录文件列表
+pan.get_dir_by_id(file_id)          # 按 ID 获取文件列表
+pan.link_by_fileDetail(detail)       # 获取下载链接
+pan.delete_file(index)               # 删除文件
+pan.rename_file(file_id, name)       # 重命名
+pan.mkdir(name)                      # 创建文件夹
+pan.up_load(path)                    # 上传文件
+pan.download_file(url, path, size)   # 下载文件
+pan.get_user_info()                  # 获取云盘用户信息
+pan.get_device_list()                # 获取登录设备列表
+pan.get_free_share_list()            # 获取免费分享列表
+pan.get_pay_share_list()             # 获取付费分享列表
+pan.delete_share(share_id)           # 删除分享
+pan.permanent_delete_files(file_ids) # 永久删除文件
+pan.set_download_proxy(...)          # 设置下载代理
+pan.clear_download_proxy()           # 清除下载代理
+pan.set_download_speed_limit(kbps)   # 设置下载限速
+pan.set_upload_speed_limit(kbps)     # 设置上传限速
+pan.set_download_multi_thread(enabled) # 多线程下载开关
 ```
 
 ### 关键约束
@@ -470,6 +546,16 @@ read_ini() → 从 ConfigManager 加载已保存账户
   → http headers 更新为设备伪装头
 ```
 
+### 主要方法
+| 方法 | 说明 |
+|------|------|
+| `login()` | 执行登录，成功后保存 authorization 到配置文件 |
+| `save_file()` | 保存当前账户信息（含设备指纹）到 ConfigManager |
+| `read_ini(...)` | 从配置文件读取账户，支持无用户名时加载首个账户 |
+| `sync_to_session()` | 构建 DeviceModel + UserInfoModel 并同步到 NetSession |
+| `get_user_info()` | 获取云盘用户信息（VIP 状态、空间用量、文件数量等） |
+| `get_device_list()` | 获取当前账户的已登录设备列表 |
+
 ### 设备指纹
 每次启动时从 `devices.py` 中随机选取设备型号和系统版本：
 ```python
@@ -492,19 +578,25 @@ self.loginuuid = uuid.uuid4().hex                  # 随机 UUID
 
 | 方法 | 说明 |
 |------|------|
-| `get_dir_by_id(file_id, page, limit)` | 分页获取目录文件列表，支持 `all=True` 全量加载 |
+| `get_dir_by_id(file_id, page, limit, force_refresh)` | 分页获取目录文件列表，优先使用本地缓存，支持 `all=True` 全量加载 |
 | `mkdir(dirname, file_list, parent_id)` | 创建文件夹（先检查重名） |
-| `delete_file(file_list, file, by_num, operation)` | 删除/恢复文件（`operation=True` 删除，`False` 恢复） |
-| `rename_file(file_id, new_name)` | 重命名 |
+| `create_folder(dirname, parent_file_id)` | 创建文件夹（简化版） |
+| `delete_file(file_list, file, by_num, operation, parent_file_id)` | 删除/恢复文件（`operation=True` 删除，`False` 恢复） |
+| `delete_file_by_id(file_id, parent_file_id)` | 按文件 ID 删除（先获取全量列表再匹配） |
+| `rename_file(file_id, new_name, parent_file_id)` | 重命名，标记缓存失效 |
 | `recycle()` | 获取回收站列表 |
 | `share(file_id_list, share_pwd)` | 创建分享链接 |
+| `permanent_delete_files(file_id_list)` | 从回收站永久删除 |
 | `get_all_things(file_id, dir_ids, list, dict)` | 递归获取文件夹内所有子文件 |
 
 ### 设计要点
-- `get_dir_by_id()` 支持分页：每页 100 条，每次最多加载 3 页（300 条），避免大量文件时卡顿
+- `get_dir_by_id()` 优先使用 `FileListDB` 本地缓存（30 分钟 TTL），缓存未命中时才请求服务器
+- 分页：每页 100 条，每次最多加载 3 页（300 条），避免大量文件时卡顿
 - 文件中转过多时（每 5 页）会暂停 3 秒防止服务器限流
 - `all=True` 参数可强制加载全部文件
+- `force_refresh=True` 强制跳过缓存重新拉取
 - token 过期（code=2）返回特定错误码，由调用方（`Pan123`）处理重新登录
+- 所有写操作自动调用 `mark_dirty(parent_file_id)` 标记缓存失效
 
 ---
 
@@ -522,6 +614,7 @@ self.loginuuid = uuid.uuid4().hex                  # 随机 UUID
 |------|------|
 | `link_by_fileDetail(file_detail)` | 获取下载链接（自动处理文件夹 zip） |
 | `download_file(url, path, size, callback)` | 多线程分片下载（委托 `NetSession`） |
+| `download_from_url(url, file_name, download_path)` | 简单单线程下载（含 JSON 重定向处理） |
 | `set_multi_thread(enabled)` | 开关多线程 |
 | `set_download_speed_limit(kbps)` | 设置下载限速（令牌桶） |
 | `set_proxy(type, host, port, ...)` | 设置代理 |
@@ -567,6 +660,28 @@ sequenceDiagram
 ### 关键参数
 - 分片大小：`block_size = 5242880`（5MB）
 - 大文件（>64MB）完成后额外等待 3 秒确保服务端处理完毕
+
+---
+
+## 分享服务 — `ShareService`
+
+### 作用
+管理分享链接的获取、删除等操作。
+
+### 文件位置
+`src/app/service/share_service.py`
+
+### 核心方法
+
+| 方法 | 说明 |
+|------|------|
+| `get_free_share_list(page, limit)` | 获取免费分享列表，返回 `ApiReturnModel[ShareListResponse]` |
+| `get_pay_share_list(page, limit)` | 获取付费分享列表 |
+| `delete_share(share_id, drive_id)` | 删除指定分享链接 |
+
+### API 说明
+- 分享 API 基地址：`https://api.123278.com`
+- 分享列表数据通过 `ShareListResponse` → `ShareListData` → `ShareItemModel` 解析
 
 ---
 
@@ -672,13 +787,16 @@ consume(bytes_count):
     "multiThreadDownload": true,
     "downloadSpeedLimit": 0,
     "uploadSpeedLimit": 0,
+    "maxConcurrentUploads": 3,
+    "maxConcurrentDownloads": 3,
     "proxyEnabled": false,
     "proxyType": "http",
     "proxyHost": "",
     "proxyPort": 0,
     "proxyUsername": "",
     "proxyPassword": "",
-    "logLevel": "DEBUG"
+    "logLevel": "DEBUG",
+    "language": "zh_CN"
   }
 }
 ```
@@ -727,6 +845,78 @@ get_level_names()          # 获取所有可用等级名称
 
 ---
 
+## 文件列表缓存 — `file_list_db.py`
+
+### 作用
+使用本地 JSON 文件作为文件列表的缓存层，减少 API 请求。
+
+### 文件位置
+`src/app/common/file_list_db.py`
+
+### 存储结构
+- **文件位置**：`~/.config/123pan/file_list_db.json`
+- **数据结构**：`{"version": 1, "dirs": {"<dir_id>": {"files": [...], "total": N, "all_loaded": bool, "updated_at": ISO timestamp}}}`
+- **单例模式**
+
+### 主要方法
+```python
+FileListDB().get_dir(dir_id)          # → (files, total, all_loaded) 或 None
+FileListDB().save_dir(dir_id, files, total, all_loaded)  # 保存目录缓存
+FileListDB().mark_dirty(dir_id)       # 标记缓存失效
+FileListDB().is_dirty(dir_id)         # 检查是否已失效
+FileListDB().is_stale(dir_id)         # 检查是否过期（30 分钟 TTL）
+FileListDB().delete_db()              # 删除整个缓存文件
+```
+
+### 关键设计
+- 原子写入（`mkstemp` + `os.replace`）
+- `FileService` 在所有写操作后调用 `mark_dirty()` 标记缓存失效
+- `get_dir_by_id()` 优先检查缓存，未命中或已标记脏时才请求服务器
+
+---
+
+## 国际化 — `i18n.py`
+
+### 作用
+提供中文/英文界面翻译，运行时切换语言。
+
+### 文件位置
+`src/app/common/i18n.py`
+
+### 翻译文件
+- `src/app/resource/i18n/zh_CN.json`：中文翻译
+- `src/app/resource/i18n/en_US.json`：英文翻译
+
+### 核心类
+- `TranslationManager(QObject)`：单例，`language_changed` 信号
+- `load_language(lang_code)`：从 JSON 文件加载翻译
+- `tr(key, default)`：获取翻译文本
+- `switch_language(lang_code)`：切换语言并发射 `language_changed` 信号
+
+### 便捷函数
+```python
+init_i18n()            # 初始化翻译管理器
+tr("key", "默认值")     # 获取翻译文本
+current_language()      # 获取当前语言代码
+```
+
+---
+
+## 工具函数 — `utils.py`
+
+### 作用
+提供通用工具函数。
+
+### 文件位置
+`src/app/common/utils.py`
+
+### 公开函数
+```python
+format_file_size(size)  # 字节转可读格式（B/KB/MB/GB/TB/PB），B 级为整数，其他保留小数
+```
+
+---
+
 ## 设备伪装数据 — `devices.py`
 
 ### 作用
@@ -736,21 +926,22 @@ get_level_names()          # 获取所有可用等级名称
 `src/app/data/devices.py`
 
 ### 数据量
-- `all_device_type`：约 500+ 个 Xiaomi/Redmi/POCO 设备型号
-- `all_os_versions`：Android 4.1.2 ~ Android 13，共 14 个版本
+- `all_device_type`：约 200+ 个 Xiaomi/Redmi/POCO 设备型号（MI-ONE 到 Xiaomi 15 系列）
+- `all_os_versions`：Android 4.1.1 ~ Android 15，共 15 个版本
 
 ---
 
-## 后台任务 — `file_tasks.py` / `signals.py`
+## 后台任务 — `file_tasks.py` / `transfer_tasks.py` / `signals.py`
 
 ### 作用
-将耗时操作（文件列表加载、创建/删除/重命名）放入 `QRunnable` 线程池执行，通过 Qt 信号通知 UI 线程。
+将耗时操作放入后台线程执行（`QRunnable` 线程池 + `QThread`），通过 Qt 信号通知 UI 线程。
 
 ### 文件位置
 - `src/app/tasks/file_tasks.py`
+- `src/app/tasks/transfer_tasks.py`
 - `src/app/tasks/signals.py`
 
-### 任务类
+### QRunnable 任务类
 
 | 类 | 用途 | 信号 |
 |------|------|------|
@@ -758,12 +949,31 @@ get_level_names()          # 获取所有可用等级名称
 | `CreateFolderTask` | 异步创建文件夹 | `_OpFinishedSignals.finished(success, name, ...)` |
 | `DeleteFileTask` | 异步删除文件 | 同上 |
 | `RenameFileTask` | 异步重命名文件 | 同上 |
-| `StorageTask` | 异步计算云盘使用量 | `_StorageSignals.finished(total_size)` |
+| `BatchDeleteTask` | 批量删除文件（全量列表→逐个删除→统计成败） | 同上 |
+
+### QThread 传输线程
+
+| 类 | 用途 | 信号 |
+|------|------|------|
+| `UploadThread` | 上传文件 | `progress_updated`, `status_updated`, `finished`, `error` |
+| `DownloadThread` | 下载文件 | 同上 |
+
+### 传输任务数据类
+
+| 类 | 用途 |
+|------|------|
+| `TransferTask` | 基类：`file_name`, `file_size`, `progress`, `status` |
+| `UploadTask(TransferTask)` | 上传任务：`local_path`, `target_dir_id` |
+| `DownloadTask(TransferTask)` | 下载任务：`file_id`, `save_path`, `current_dir_id` |
+
+### 传输线程特性
+- **暂停/恢复/取消**：通过 `threading.Event` 实现，上传和下载均支持
+- **下载线程**：先通过 `link_by_fileDetail` 获取下载链接，再调用 `pan.download_file()`，进度回调中检查暂停状态
+- **上传线程**：应用上传限速，调用 `pan.up_load()`，支持取消检测
 
 ### 信号类
 - `_LoadListSignals`：`finished = pyqtSignal(list, str)` — (文件列表, 错误信息)
 - `_OpFinishedSignals`：`finished = pyqtSignal(bool, str, str, str, list, list)` — (成功, 旧名, 新名, 错误, items, folders)
-- `_StorageSignals`：`finished = pyqtSignal(str)` — (存储大小字符串)
 
 ### 设计模式
 ```
@@ -783,13 +993,15 @@ View 创建 Task → 提交到 QThreadPool.globalInstance()
 
 **核心功能**：
 - Fluent Design 风格导航（左栏）
-- 4 个子页面：文件、传输、云盘、设置
+- 6 个子页面：文件、传输、回收站、分享、云盘、设置
 - 启动登录流程：自动登录 → 失败则弹出登录对话框
 
 **子页面初始化**：
 ```python
 self.file_interface = FileInterface(self)
 self.transfer_interface = TransferInterface(self)
+self.trash_interface = TrashInterface(self)
+self.share_interface = ShareInterface(self)
 self.setting_interface = SettingInterface(self)
 self.cloud_interface = CloudInterface(self)
 ```
@@ -798,6 +1010,10 @@ self.cloud_interface = CloudInterface(self)
 - `_startup_login_flow()`：启动时自动尝试登录
 - `handle_logout()`：退出登录 → 弹出新登录对话框
 - `handle_switch_account()`：切换账号 → 重新初始化全部子页面
+
+**信号连接**：
+- CloudInterface 的 `logoutRequested` → `handle_logout()`
+- CloudInterface 的 `switchAccountRequested` → `handle_switch_account()`
 
 ---
 
@@ -838,15 +1054,24 @@ pan.login() → 成功 → pan.save_file() → accept()
 
 **文件表格**：
 - 支持按名称/大小排序（点击列头）
-- 右键菜单（重命名、删除）
+- 右键菜单（下载 / 预览 / 分享 / 删除 / 重命名 / 复制链接 / 多选下载）
 - 双击文件夹进入子目录
+- 双击文件打开预览对话框
+- 搜索框：300ms 防抖搜索过滤，内存中实时过滤表格行
+- 拖拽上传支持
 
 **关键方法**：
-- `__loadCurrentList()`：异步加载文件列表
+- `__loadCurrentList()`：异步加载文件列表（支持 `force_refresh` 强制刷新）
 - `__fetchDirList(dir_id)`：获取目录内容
 - `__sortFileList(items)`：排序（文件夹在前）
 - `__downloadFile()` / `__uploadFile()`：委托给 `TransferInterface`
-- `__deleteFile()`：删除选中文件
+- `__deleteFile()`：删除选中文件（确认后 `DeleteFileTask`）
+- `__createNewFolder()`：`InputDialog` 输入名称 → `CreateFolderTask`
+- `__renameFile()`：`InputDialog` → `RenameFileTask`
+- `__onSearchTextChanged()`：300ms 防抖搜索过滤
+- `__applySearchFilter()`：内存中过滤 fileTable 行
+- `dragEnterEvent / dropEvent`：拖拽上传支持
+- `_reload_dir_data()`：重新加载目录数据（供 Task 回调使用）
 
 ---
 
@@ -856,7 +1081,10 @@ pan.login() → 成功 → pan.save_file() → accept()
 
 **核心功能**：
 - 上传/下载标签页切换（`SegmentedWidget`）
-- 任务表格（文件名、大小、进度、百分比、状态、操作）
+- 任务表格（文件名、大小、进度条、百分比、状态、操作按钮）
+- 暂停/恢复/取消操作
+- 完成/失败状态区分，支持清除已完成任务
+- 并发控制：最多同时 3 个上传 + 3 个下载（可配置）
 - 后台线程：`UploadThread` / `DownloadThread`（继承 `QThread`）
 
 **任务数据类**：
@@ -870,6 +1098,11 @@ class DownloadTask(TransferTask):
     save_path         # 保存路径
     current_dir_id    # 当前浏览目录 ID
 ```
+
+**任务控制**：
+- `add_upload_task()` / `add_download_task()`：添加任务（并发控制）
+- `__pause_task()` / `__resume_task()` / `__cancel_task()`：暂停/恢复/取消
+- `__clearCompletedTasks()`：清除已完成任务
 
 **下载线程** (`DownloadThread`)：
 ```
@@ -889,6 +1122,12 @@ class DownloadTask(TransferTask):
 - 切换账号 / 退出登录按钮
 - 通过 `pyqtSignal` 向 `MainWindow` 发送事件
 
+**信息展示**：
+- **账户信息组**：UID、VIP 状态（含到期日期）、切换账号/退出登录按钮
+- **存储信息组**：空间用量（含百分比进度条）、文件数量、直链流量、分享流量
+- **登录设备组**：动态创建设备卡片
+- 异步获取：`_fetch_user_info()` → `CloudUserInfoModel`，`_fetch_device_list()` → 设备列表
+
 ---
 
 ### 设置界面 — `SettingInterface`
@@ -900,16 +1139,60 @@ class DownloadTask(TransferTask):
 | 分组 | 设置项 |
 |------|--------|
 | 下载设置 | 下载目录、每次询问位置、多线程开关、下载限速、上传限速 |
+| 并发设置 | 最大并发上传数、最大并发下载数（1-10） |
 | 网络代理 | 代理开关、类型(HTTP/SOCKS5)、主机、端口、用户名、密码 |
-| 个性化 | Mica 效果（仅 Win11） |
-| 调试 | 日志等级、打开日志文件 |
-| 关于 | 项目链接、检查更新 |
+| 常规设置 | 语言切换（zh_CN/en_US）、日志等级、清除缓存、打开日志文件 |
+| 关于 | 版本号、检查更新、GitHub 链接 |
 
 **自定义设置卡片**：
 - `_SpinBoxCard`：通用数值输入
 - `_SpeedLimitCard`：速度限制（0=不限）
 - `_ProxyHostCard`：文本输入
 - `_ComboCard`：下拉选择
+
+---
+
+### 分享管理界面 — `ShareInterface`
+
+**文件**：`src/app/view/share_interface.py`
+
+**核心功能**：
+- 双标签页（免费分享 / 付费分享）
+- 操作按钮：刷新、复制链接、复制密码、删除分享
+- 表格列：分享名、下载次数、预览次数、保存次数、创建时间、过期时间、状态
+- 数据来源：`pan.get_free_share_list()` / `pan.get_pay_share_list()`
+
+---
+
+### 回收站界面 — `TrashInterface`
+
+**文件**：`src/app/view/trash_interface.py`
+
+**核心功能**：
+- 操作：刷新、恢复、永久删除
+- 表格列：名称、类型、大小
+- 支持多选（`ExtendedSelection`）
+
+---
+
+### 文件预览系统 — `preview/`
+
+**文件**：`src/app/preview/`
+
+**核心组件**：
+- `preview_manager.py`：预览器映射工厂，懒加载构建扩展名→预览器映射表
+- `preview_dialog.py`：`PreviewDialog`，先通过 `_DownloadPreviewThread` 下载到临时目录，再切换到预览内容
+
+**支持格式**：
+| 类型 | 扩展名 |
+|------|--------|
+| 图片 | png, jpg, jpeg, webp, gif, bmp, svg, ico, tiff, tif |
+| 视频 | mp4, mkv, webm, avi, mov, flv, wmv, m4v, 3gp |
+| 音频 | mp3, wav, flac, ogg, aac, wma, m4a, opus, ape |
+| 文本 | txt, log, py, json, xml, md, csv, ini, cfg, yml, yaml, toml, sh, bat, ps1, sql, html, css, js, ts, c, cpp, h, hpp, java, kt, rs, go, rb, php, lua, r, swift, scala, conf, env |
+| PDF | pdf |
+
+**公开函数**：`get_previewer_for_file(filename)`, `is_preview_supported(filename)`, `create_preview_widget(file_path, mime_type)`, `get_supported_extensions()`
 
 ---
 
@@ -998,6 +1281,7 @@ sequenceDiagram
     participant Tree as FolderTree
     participant Table as FileTable
     participant Pool as QThreadPool
+    participant DB as FileListDB
     participant API as NetSession
 
     User->>Tree: 点击文件夹节点
@@ -1005,8 +1289,14 @@ sequenceDiagram
     Tree->>Pool: 提交 LoadListTask(子目录)
     Tree->>Tree: 更新 path_stack, current_dir_id
     Tree->>Pool: 提交 LoadListTask(文件列表)
-    Pool->>API: get_file_list(file_id)
-    API-->>Pool: FileListResponse
+    Pool->>DB: 检查缓存（30min TTL）
+    alt 缓存命中
+        DB-->>Pool: 返回缓存数据
+    else 缓存未命中
+        Pool->>API: get_file_list(file_id)
+        API-->>Pool: FileListResponse
+        Pool->>DB: 写入缓存
+    end
     Pool-->>Table: signals.finished.emit(items)
     Table->>Table: __onLoadListFinished → 排序 → __updateFileListUI
 ```
@@ -1153,6 +1443,8 @@ config.json
       multiThreadDownload: bool   # 多线程下载开关
       downloadSpeedLimit: int     # 下载限速 KB/s (0=不限)
       uploadSpeedLimit: int       # 上传限速 KB/s
+      maxConcurrentUploads: int   # 最大并发上传数
+      maxConcurrentDownloads: int # 最大并发下载数
       proxyEnabled: bool          # 代理开关
       proxyType: str              # http / socks5
       proxyHost: str              # 代理主机
@@ -1160,6 +1452,7 @@ config.json
       proxyUsername: str          # 代理用户名
       proxyPassword: str          # 代理密码
       logLevel: str               # 日志等级
+      language: str               # 界面语言（zh_CN / en_US）
     }
 ```
 
@@ -1199,11 +1492,14 @@ config.json
 | `settings.multiThreadDownload` | `true` | 否 | 多线程分片下载 |
 | `settings.downloadSpeedLimit` | `0` | 否 | 下载限速（0=不限） |
 | `settings.uploadSpeedLimit` | `0` | 否 | 上传限速（0=不限） |
+| `settings.maxConcurrentUploads` | `3` | 否 | 最大并发上传数（1-10） |
+| `settings.maxConcurrentDownloads` | `3` | 否 | 最大并发下载数（1-10） |
 | `settings.proxyEnabled` | `false` | 否 | 启用代理 |
 | `settings.proxyType` | `"http"` | 否 | `http` 或 `socks5` |
 | `settings.proxyHost` | `""` | 否 | 代理地址 |
 | `settings.proxyPort` | `0` | 否 | 代理端口 |
 | `settings.logLevel` | `"DEBUG"` | 否 | 日志等级 |
+| `settings.language` | `"zh_CN"` | 否 | 界面语言（`zh_CN` / `en_US`） |
 
 ## 环境变量
 
@@ -1532,7 +1828,19 @@ A: 在设置中开启「多线程下载」并检查是否设置了速度限制�
 
 **Q: 下载失败？**
 
-A: 下载链接可能有 3 次自动重试。查看日志中 `_download_single` 或 `_download_chunked` 的错误信息。
+A: 下载支持暂停/恢复/取消，链接获取有 3 次自动重试。查看日志中 `_download_single` 或 `_download_chunked` 的错误信息。
+
+**Q: 如何切换语言？**
+
+A: 设置界面 → 常规设置 → 语言下拉框，支持中文和英文。
+
+**Q: 如何暂停/恢复下载？**
+
+A: 在传输管理界面，点击任务行的暂停/恢复按钮。
+
+**Q: 为什么文件列表加载很快？**
+
+A: 项目使用本地 SQLite 缓存（30 分钟 TTL），已浏览的目录再次访问时直接从缓存读取。
 
 ## 部署问题
 
@@ -1559,8 +1867,10 @@ A: 这是分层架构约束，确保 UI 与网络层解耦，便于测试和维�
 1. **多线程分片下载**：可配置 4-16 线程，充分利用带宽
 2. **连接池复用**：`_transfer` Session 使用 `pool_connections=16, pool_maxsize=32`，避免频繁 TCP/TLS 握手
 3. **分片直接写盘**：每个分片写入独立 `.partN` 文件，避免大数据量占用内存
-4. **文件列表分页**：每页 100 条，最多一次加载 3 页，防止界面卡顿
-5. **文件夹树懒加载**：仅在展开节点时加载子目录
+4. **文件列表本地缓存**：`FileListDB` JSON 缓存（30 分钟 TTL），大幅减少 API 请求
+5. **文件列表分页**：每页 100 条，最多一次加载 3 页，防止界面卡顿
+6. **文件夹树懒加载**：仅在展开节点时加载子目录
+7. **传输并发控制**：上传/下载各最多 3 个并发，可配置
 
 ## 潜在瓶颈
 
@@ -1588,13 +1898,14 @@ A: 这是分层架构约束，确保 UI 与网络层解耦，便于测试和维�
 
 ## 可优化点
 
-- [ ] 批量文件操作（多选、批量下载、批量删除）
-- [ ] 文件搜索功能
-- [ ] 拖拽上传
+- [ ] 文件搜索功能（服务端搜索 API）
 - [ ] 断点续传
-- [ ] 传输任务暂停/恢复
 - [ ] 下载/上传队列优先级管理
-- [ ] 文件预览（图片、视频缩略图）
+- [x] 批量文件操作（批量删除） ✅
+- [x] 拖拽上传 ✅
+- [x] 传输任务暂停/恢复 ✅
+- [x] 文件预览（图片/视频/音频/文本/PDF） ✅
+- [x] 国际化支持（中文/英文） ✅
 
 ## 技术债务
 
@@ -1609,7 +1920,6 @@ A: 这是分层架构约束，确保 UI 与网络层解耦，便于测试和维�
 - [ ] 引入依赖注入容器，替代直接 `import` 和手动传递引用
 - [ ] 添加 CI/CD（GitHub Actions）自动化测试和构建
 - [ ] 考虑使用 `pydantic` 替代手写 `dataclass` + `from_dict`，实现更严格的类型校验
-- [ ] 国际化支持（i18n），当前仅支持中文
 
 ---
 
